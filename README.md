@@ -43,9 +43,12 @@ Each quadrant's mean normalized photon intensity controls its tone's volume. A b
 
 ## Use the viewer and Strudel
 
-- Choose either dataset, drag the frame slider to seek, and press **Play** to start both the detector animation and Strudel audio. **Stop** pauses the animation and silences Strudel. The playback interval is fixed.
+- Choose either dataset, drag the frame slider to seek, and press **Play** to start both the detector animation and Strudel audio. **Stop** pauses the animation and silences both audio layers.
+- Set playback speed from 0.25× to 3× to change the detector animation only; Strudel keeps its original tempo. The dataset selector is intentionally compact.
 - Use **Show pattern controls** to overlay each 4 × 4 pattern block's name, energy mode, volume, reverb, and delay percentages. Teal shading marks the high-energy pattern; amber shading marks the low-energy pattern. Hover a block for its detector region and threshold details.
-- The 16 pixel values in each pattern block are averaged. That mean is normalized against the dataset's 1st–99th percentile range and clipped to 0–1. Values below the default 28% threshold select the quiet pattern; other values select the full pattern.
+- Hover over any detector pixel to display its full lightcurve in the panel beside the grid. The current frame and measured photon value are shown above the plot.
+- Click individual pixels to arm their notes; armed pixels have a teal outline. When an armed pixel crosses the threshold, it plays a soft electric-piano note with stereo delay and reverb. The 16 detector rows map bottom-to-top to notes in C major, while x position pans left-to-right. Use arrow keys and Enter/Space for keyboard selection.
+- The **Quiet / full threshold** slider sets the high/low pattern boundary (default 28%) and also sets the pixel-note activation threshold. Values are normalized against the dataset's 1st–99th percentile range and clipped to 0–1. A small release margin avoids repeated notes from fluctuations around the boundary.
 - The upper two rows of patterns are keys and drums; the lower two are bass and percussion. The left/right columns are panned across stereo. The bass uses left/right pulses and complementary runs; percussion includes shakers, toms, and rimshots.
 - Strudel's web runtime is loaded from esm.sh at version 1.3.0, and drum samples are loaded from the public `tidalcycles/dirt-samples` repository. Audio playback therefore requires an internet connection. The sample set has no `sh` or `rim` groups: shaker parts use `hh`, and the rim part uses `rs`.
 - The starter script is in `app.js` as `patternTemplate`; quiet/full variations are in `patternModes`.
@@ -53,7 +56,7 @@ Each quadrant's mean normalized photon intensity controls its tone's volume. A b
 ## Code layout
 
 - `convert_npy.py` prepares binary data and its JSON manifest.
-- `app.js` loads float32 samples, draws the heatmap and pattern overlay, controls playback, and runs the stereo Strudel patterns.
+- `app.js` loads float32 samples, renders the heatmap and pixel lightcurve, controls playback speed and pattern thresholds, and layers pixel notes over the Strudel patterns.
 - `index.html` and `style.css` provide the browser UI.
 - `sonification.html`, `sonification.css`, and `sonification.js` provide the minimal 10-minute, four-voice HRTF sonification player.
 - `visualize.py` is the original Python/Matplotlib implementation.

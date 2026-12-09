@@ -19,6 +19,14 @@
             Dataset
             <select id="dataset"></select>
           </label>
+          <label class="speed-control">
+            Playback speed <output id="speed-value" for="playback-speed">1.00×</output>
+            <input id="playback-speed" type="range" min="0.25" max="3" step="0.25" value="1" disabled>
+          </label>
+          <label class="threshold-control">
+            Quiet / full threshold <output id="threshold-value" for="pattern-threshold">28%</output>
+            <input id="pattern-threshold" type="range" min="0" max="100" step="1" value="28" disabled>
+          </label>
           <div class="transport" aria-label="Playback controls">
             <button id="play" type="button" disabled>Play</button>
             <button id="stop" type="button" disabled>Stop</button>
@@ -27,9 +35,28 @@
             Show pattern controls
           </button>
         </div>
-        <div class="detector-wrap">
-          <canvas id="detector" aria-label="16 by 16 detector heatmap"></canvas>
-          <div id="detector-tooltip" class="detector-tooltip" role="status" hidden></div>
+        <div class="detector-layout">
+          <div class="detector-wrap">
+            <canvas
+              id="detector"
+              role="grid"
+              tabindex="0"
+              aria-label="16 by 16 detector. Click pixels to arm or disarm their notes. Use arrow keys and Enter or Space to toggle a pixel."
+            ></canvas>
+          </div>
+          <aside class="pixel-inspector" aria-label="Hovered pixel lightcurve">
+            <p class="panel-kicker">PIXEL LIGHTCURVE</p>
+            <h2 id="pixel-title">Hover a detector pixel</h2>
+            <p id="pixel-value">Move over a cell to inspect its full lightcurve.</p>
+            <canvas id="lightcurve" aria-label="Hovered pixel lightcurve over the full dataset"></canvas>
+            <div class="lightcurve-axis">
+              <span>Frame 1</span>
+              <span id="lightcurve-end">Frame 1</span>
+            </div>
+            <p class="pixel-activation"><i></i>Pixel note threshold <span id="pixel-threshold">28%</span></p>
+            <p id="pixel-state">0 pixels armed</p>
+            <p class="panel-help">Armed pixels play soft C-major electric-piano notes with stereo delay and reverb.</p>
+          </aside>
         </div>
         <label class="frame-slider">
           <span id="frame-label">Frame 1</span>

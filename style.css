@@ -53,7 +53,7 @@ h1 {
 
 .controls {
   display: flex;
-  width: min(100%, 920px);
+  width: min(100%, 1120px);
   flex: none;
   flex-wrap: wrap;
   align-items: end;
@@ -63,8 +63,10 @@ h1 {
 }
 
 .dataset-control {
-  min-width: 160px;
-  flex: 1 1 220px;
+  width: 180px;
+  min-width: 145px;
+  max-width: 190px;
+  flex: 0 1 180px;
 }
 
 label {
@@ -93,6 +95,22 @@ select {
 select {
   width: 100%;
   max-width: 100%;
+}
+
+.speed-control,
+.threshold-control {
+  min-width: 145px;
+  flex: 0 1 185px;
+}
+
+.threshold-control {
+  flex-basis: 210px;
+}
+
+.speed-control output,
+.threshold-control output {
+  color: #dce8ee;
+  font: 0.72rem var(--mono);
 }
 
 input[type="range"] {
@@ -146,7 +164,7 @@ select:disabled {
 
 .detector-wrap {
   position: relative;
-  width: min(100%, 920px);
+  width: min(100%, 72vh, 700px);
   height: auto;
   max-height: 100%;
   aspect-ratio: 1;
@@ -160,20 +178,88 @@ select:disabled {
   width: 100%;
   height: 100%;
   border-radius: 2px;
+  cursor: crosshair;
+  touch-action: manipulation;
 }
 
-.detector-tooltip {
-  position: absolute;
-  z-index: 1;
-  max-width: min(250px, 90%);
-  padding: 8px 10px;
-  border: 1px solid var(--accent);
-  border-radius: 5px;
-  background: rgba(12, 17, 24, 0.96);
-  color: #edf2f7;
-  font-size: 0.76rem;
+.detector-layout {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.88fr);
+  align-items: center;
+  gap: clamp(12px, 2vw, 22px);
+}
+
+.pixel-inspector {
+  min-width: 0;
+  max-height: 100%;
+  padding: clamp(11px, 1.4vw, 18px);
+  overflow: auto;
+  border: 1px solid rgba(112, 145, 162, 0.38);
+  border-radius: 6px;
+  background: rgba(12, 20, 28, 0.8);
+}
+
+.panel-kicker {
+  margin: 0 0 5px;
+  color: var(--accent);
+  font: 600 0.62rem var(--mono);
+  letter-spacing: 0.13em;
+}
+
+.pixel-inspector h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 580;
+}
+
+#pixel-value,
+#pixel-state {
+  margin: 8px 0;
+  color: var(--muted);
+  font: 0.67rem/1.45 var(--mono);
+}
+
+#pixel-state {
+  color: var(--accent);
+}
+
+#lightcurve {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 24vh, 235px);
+  border: 1px solid rgba(154, 179, 193, 0.22);
+  border-radius: 2px;
+  background: #101923;
+}
+
+.lightcurve-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: #8296a3;
+  font: 0.58rem var(--mono);
+}
+
+.pixel-activation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  color: #d7c299;
+  font-size: 0.66rem;
+}
+
+.pixel-activation i {
+  width: 15px;
+  border-top: 1px dashed #f3bb62;
+}
+
+.panel-help {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.66rem;
   line-height: 1.4;
-  pointer-events: none;
 }
 
 .frame-slider {
@@ -213,8 +299,10 @@ select:disabled {
   }
 
   .dataset-control {
+    width: 100%;
+    max-width: none;
     min-width: 120px;
-    flex-basis: 150px;
+    flex-basis: 100%;
   }
 
   .transport {
@@ -223,5 +311,18 @@ select:disabled {
 
   .overlay-toggle {
     padding-inline: 9px;
+  }
+
+  .detector-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detector-wrap {
+    width: min(100%, 66vh);
+  }
+
+  .pixel-inspector {
+    width: min(100%, 500px);
+    justify-self: center;
   }
 }

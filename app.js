@@ -2,18 +2,28 @@ const elements = {
   dataset: document.querySelector("#dataset"),
   play: document.querySelector("#play"),
   stop: document.querySelector("#stop"),
+  playbackSpeed: document.querySelector("#playback-speed"),
+  speedValue: document.querySelector("#speed-value"),
+  patternThreshold: document.querySelector("#pattern-threshold"),
+  thresholdValue: document.querySelector("#threshold-value"),
   frameSlider: document.querySelector("#frame-slider"),
   frameLabel: document.querySelector("#frame-label"),
   patternOverlay: document.querySelector("#pattern-overlay"),
   visualizer: document.querySelector(".visualizer"),
   controls: document.querySelector(".controls"),
+  detectorLayout: document.querySelector(".detector-layout"),
   detectorWrap: document.querySelector(".detector-wrap"),
   frameControl: document.querySelector(".frame-slider"),
   status: document.querySelector("#status"),
   audioStatus: document.querySelector("#audio-status"),
   error: document.querySelector("#error"),
   detector: document.querySelector("#detector"),
-  detectorTooltip: document.querySelector("#detector-tooltip"),
+  lightcurve: document.querySelector("#lightcurve"),
+  pixelTitle: document.querySelector("#pixel-title"),
+  pixelValue: document.querySelector("#pixel-value"),
+  lightcurveEnd: document.querySelector("#lightcurve-end"),
+  pixelThreshold: document.querySelector("#pixel-threshold"),
+  pixelState: document.querySelector("#pixel-state"),
 };
 
 const colorStops = [
@@ -28,8 +38,8 @@ const colorStops = [
   [253, 231, 37],
 ];
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-const defaultQuietThreshold = 0.28;
-const quietThresholds = new Map();
+let patternThreshold = 0.28;
+const pixelScaleMidi = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84, 86];
 const instrumentRows = [
   {
     label: "Keys / synth",
@@ -163,8 +173,16 @@ const patternModes = {
     full: "~ rs ~ rs",
   },
 };
-const frameIntervalMs = 100;
-const interactiveControls = [elements.dataset, elements.play, elements.stop, elements.frameSlider, elements.patternOverlay];
+const baseFrameIntervalMs = 100;
+const interactiveControls = [
+  elements.dataset,
+  elements.play,
+  elements.stop,
+  elements.playbackSpeed,
+  elements.patternThreshold,
+  elements.frameSlider,
+  elements.patternOverlay,
+];
 for (const control of interactiveControls) control.disabled = true;
 
 let dataset;
@@ -174,6 +192,19 @@ let width = 0;
 let height = 0;
 let frameIndex = 0;
 let playbackTimer;
+let enabledPixels = new Uint8Array(0);
+let pixelAboveThreshold = new Uint8Array(0);
+let audioContext;
+let pixelAudioOutput;
+let pixelEcho;
+let pixelEchoFeedback;
+let pixelEchoWet;
+let pixelReverb;
+let pixelReverbWet;
+const pixelOscillators = new Set();
+let hoveredPixel;
+let selectedPixel = { x: 0, y: 0 };
+let keyboardFocused = false;
 let showPatternOverlay = false;
 let strudel;
 let strudelLoadPromise;
@@ -209,7 +240,9 @@ function sizeDetector() {
   const reservedHeight = reservedRows.reduce((total, row) => total + row.offsetHeight, 0)
     + rowGap * reservedRows.length;
   const availableHeight = Math.max(0, elements.visualizer.clientHeight - reservedHeight);
-  const size = Math.floor(Math.min(elements.visualizer.clientWidth, 920, availableHeight));
+  const sideBySide = window.matchMedia("(min-width: 760px)").matches;
+  const columnWidth = elements.detectorLayout.clientWidth * (sideBySide ? 0.52 : 1);
+  const size = Math.floor(Math.min(columnWidth, 920, availableHeight));
   const width = `${size}px`;
   if (elements.detectorWrap.style.width !== width) elements.detectorWrap.style.width = width;
 }
@@ -255,6 +288,240 @@ function normalizedLight(frame, y, x) {
   return Math.max(0, Math.min(1, (sampleAt(frame, y, x) - dataset.percentile1) / span));
 }
 
+function pixelIndex(x, y) {
+  return y * width + x;
+}
+
+function armedPixelCount() {
+  return enabledPixels.reduce((count, enabled) => count + enabled, 0);
+}
+
+function updatePixelReadout() {
+  elements.pixelState.textContent = `${armedPixelCount()} pixels armed`;
+  elements.detector.setAttribute(
+    "aria-label",
+    `16 by 16 detector. ${armedPixelCount()} pixels armed. Click pixels to arm or disarm their notes. Use arrow keys and Enter or Space to toggle a pixel.`,
+  );
+}
+
+function updatePixelPanel(cell) {
+  if (!samples || !cell) return;
+  const index = pixelIndex(cell.x, cell.y);
+  const value = sampleAt(frameIndex, cell.y, cell.x);
+  const normalized = normalizedLight(frameIndex, cell.y, cell.x);
+  elements.pixelTitle.textContent = `Pixel x=${cell.x}, y=${cell.y}`;
+  elements.pixelValue.textContent =
+    `Frame ${frameIndex + 1} · ${value.toPrecision(5)} photons · ${Math.round(normalized * 100)}% of display range`;
+  elements.pixelState.textContent = `${armedPixelCount()} pixels armed · this pixel ${enabledPixels[index] ? "active" : "inactive"}`;
+  elements.lightcurveEnd.textContent = `Frame ${frameCount.toLocaleString()}`;
+  drawLightcurve(cell);
+}
+
+function drawLightcurve(cell) {
+  const { context: ctx, width: chartWidth, height: chartHeight } = prepareCanvas(elements.lightcurve);
+  const padding = { left: 34, right: 8, top: 8, bottom: 8 };
+  const plotWidth = chartWidth - padding.left - padding.right;
+  const plotHeight = chartHeight - padding.top - padding.bottom;
+  if (plotWidth <= 0 || plotHeight <= 0) return;
+  ctx.clearRect(0, 0, chartWidth, chartHeight);
+  ctx.fillStyle = "#101923";
+  ctx.fillRect(0, 0, chartWidth, chartHeight);
+
+  ctx.strokeStyle = "rgba(169, 190, 204, 0.18)";
+  ctx.lineWidth = 1;
+  for (const fraction of [0, 0.5, 1]) {
+    const y = padding.top + plotHeight * fraction;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(chartWidth - padding.right, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#91a4b2";
+  ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText("1.0", padding.left - 4, padding.top);
+  ctx.fillText("0.5", padding.left - 4, padding.top + plotHeight / 2);
+  ctx.fillText("0", padding.left - 4, padding.top + plotHeight);
+
+  const thresholdY = padding.top + plotHeight * (1 - patternThreshold);
+  ctx.save();
+  ctx.setLineDash([4, 3]);
+  ctx.strokeStyle = "#f3bb62";
+  ctx.beginPath();
+  ctx.moveTo(padding.left, thresholdY);
+  ctx.lineTo(chartWidth - padding.right, thresholdY);
+  ctx.stroke();
+  ctx.restore();
+
+  const framesPerColumn = Math.max(1, Math.ceil(frameCount / plotWidth));
+  ctx.strokeStyle = "#65dfc8";
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  for (let column = 0; column < plotWidth; column += 1) {
+    const startFrame = Math.floor(column * frameCount / plotWidth);
+    const endFrame = Math.min(frameCount, startFrame + framesPerColumn);
+    let minimum = 1;
+    let maximum = 0;
+    for (let frame = startFrame; frame < endFrame; frame += 1) {
+      const intensity = normalizedLight(frame, cell.y, cell.x);
+      minimum = Math.min(minimum, intensity);
+      maximum = Math.max(maximum, intensity);
+    }
+    const x = padding.left + column;
+    ctx.moveTo(x, padding.top + plotHeight * (1 - maximum));
+    ctx.lineTo(x, padding.top + plotHeight * (1 - minimum));
+  }
+  ctx.stroke();
+
+  const currentX = padding.left + plotWidth * frameIndex / Math.max(1, frameCount - 1);
+  const currentIntensity = normalizedLight(frameIndex, cell.y, cell.x);
+  const currentY = padding.top + plotHeight * (1 - currentIntensity);
+  ctx.strokeStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(currentX, padding.top);
+  ctx.lineTo(currentX, padding.top + plotHeight);
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(currentX, currentY, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function initializePixelAudio() {
+  if (audioContext) return;
+  audioContext = new AudioContext();
+  const compressor = audioContext.createDynamicsCompressor();
+  compressor.threshold.value = -18;
+  compressor.knee.value = 12;
+  compressor.ratio.value = 4;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.15;
+  compressor.connect(audioContext.destination);
+  pixelAudioOutput = compressor;
+  pixelEcho = audioContext.createDelay(1);
+  pixelEcho.delayTime.value = 0.24;
+  pixelEchoFeedback = audioContext.createGain();
+  pixelEchoFeedback.gain.value = 0.22;
+  pixelEchoWet = audioContext.createGain();
+  pixelEchoWet.gain.value = 0.2;
+  pixelEcho.connect(pixelEchoFeedback).connect(pixelEcho);
+  pixelEcho.connect(pixelEchoWet).connect(pixelAudioOutput);
+
+  const reverbLength = Math.floor(audioContext.sampleRate * 1.8);
+  const impulse = audioContext.createBuffer(2, reverbLength, audioContext.sampleRate);
+  for (let channel = 0; channel < impulse.numberOfChannels; channel += 1) {
+    const data = impulse.getChannelData(channel);
+    for (let sample = 0; sample < reverbLength; sample += 1) {
+      const decay = (1 - sample / reverbLength) ** 3;
+      data[sample] = (Math.random() * 2 - 1) * decay;
+    }
+  }
+  pixelReverb = audioContext.createConvolver();
+  pixelReverb.buffer = impulse;
+  pixelReverbWet = audioContext.createGain();
+  pixelReverbWet.gain.value = 0.16;
+  pixelReverb.connect(pixelReverbWet).connect(pixelAudioOutput);
+}
+
+function playPixelNote(x, y, intensity) {
+  if (!audioContext || audioContext.state !== "running") return;
+  const pitch = pixelScaleMidi[Math.max(0, Math.min(pixelScaleMidi.length - 1, y))];
+  const frequency = 440 * 2 ** ((pitch - 69) / 12);
+  const pan = (x / Math.max(1, width - 1)) * 2 - 1;
+  const now = audioContext.currentTime;
+  const fundamental = audioContext.createOscillator();
+  const tine = audioContext.createOscillator();
+  const strike = audioContext.createOscillator();
+  const fundamentalGain = audioContext.createGain();
+  const tineGain = audioContext.createGain();
+  const strikeGain = audioContext.createGain();
+  const envelope = audioContext.createGain();
+  const filter = audioContext.createBiquadFilter();
+  const panner = audioContext.createStereoPanner();
+  const level = 0.025 + intensity * 0.02;
+  fundamental.type = "sine";
+  fundamental.frequency.value = frequency;
+  tine.type = "sine";
+  tine.frequency.value = frequency * 2.01;
+  strike.type = "sine";
+  strike.frequency.value = frequency * 4;
+  fundamentalGain.gain.value = level * 0.72;
+  tineGain.gain.value = level * 0.22;
+  strikeGain.gain.setValueAtTime(level * 0.035, now);
+  strikeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+  envelope.gain.setValueAtTime(0.0001, now);
+  envelope.gain.linearRampToValueAtTime(1, now + 0.009);
+  envelope.gain.exponentialRampToValueAtTime(0.32, now + 0.18);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
+  filter.type = "lowpass";
+  filter.frequency.value = 4200;
+  filter.Q.value = 0.45;
+  panner.pan.value = pan;
+  fundamental.connect(fundamentalGain);
+  tine.connect(tineGain);
+  strike.connect(strikeGain);
+  fundamentalGain.connect(envelope);
+  tineGain.connect(envelope);
+  strikeGain.connect(envelope);
+  envelope.connect(filter).connect(panner);
+  panner.connect(pixelAudioOutput);
+  panner.connect(pixelEcho);
+  panner.connect(pixelReverb);
+  const oscillators = [fundamental, tine, strike];
+  for (const oscillator of oscillators) {
+    pixelOscillators.add(oscillator);
+    oscillator.addEventListener("ended", () => {
+      pixelOscillators.delete(oscillator);
+      if (pixelOscillators.has(fundamental) || pixelOscillators.has(tine) || pixelOscillators.has(strike)) return;
+      for (const node of [
+        fundamental, tine, strike, fundamentalGain, tineGain, strikeGain, envelope, filter, panner,
+      ]) {
+        node.disconnect();
+      }
+    }, { once: true });
+    oscillator.start(now);
+    oscillator.stop(now + 0.75);
+  }
+}
+
+function stopPixelAudio() {
+  if (!audioContext) return;
+  const now = audioContext.currentTime;
+  for (const oscillator of pixelOscillators) oscillator.stop(now);
+  pixelOscillators.clear();
+  pixelEchoWet.gain.cancelScheduledValues(now);
+  pixelEchoWet.gain.setTargetAtTime(0, now, 0.02);
+  pixelEchoFeedback.gain.cancelScheduledValues(now);
+  pixelEchoFeedback.gain.setTargetAtTime(0, now, 0.02);
+  pixelReverbWet.gain.cancelScheduledValues(now);
+  pixelReverbWet.gain.setTargetAtTime(0, now, 0.02);
+}
+
+function resumePixelEffects() {
+  const now = audioContext.currentTime;
+  pixelEchoWet.gain.setTargetAtTime(0.2, now, 0.02);
+  pixelEchoFeedback.gain.setTargetAtTime(0.22, now, 0.02);
+  pixelReverbWet.gain.setTargetAtTime(0.16, now, 0.02);
+}
+
+function updatePixelThresholds(frame, trigger) {
+  const releaseThreshold = Math.max(0, patternThreshold - 0.08);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = pixelIndex(x, y);
+      const intensity = normalizedLight(frame, y, x);
+      if (intensity <= releaseThreshold) {
+        pixelAboveThreshold[index] = 0;
+      } else if (intensity >= patternThreshold && !pixelAboveThreshold[index]) {
+        pixelAboveThreshold[index] = 1;
+        if (trigger && enabledPixels[index]) playPixelNote(x, y, intensity);
+      }
+    }
+  }
+}
+
 function averageArea(frame, left, bottom, size) {
   let rawTotal = 0;
   let normalizedTotal = 0;
@@ -282,14 +549,13 @@ function patternControlValues(frame) {
       const reverb = averageArea(frame, blockLeft, blockBottom + 2, 2).normalized;
       const volume = averageArea(frame, blockLeft + 2, blockBottom + 2, 2).normalized;
       const delay = averageArea(frame, blockLeft, blockBottom, 2).normalized;
-      const threshold = quietThresholds.get(id) ?? defaultQuietThreshold;
-      const quiet = blockAverage.normalized < threshold;
+      const quiet = blockAverage.normalized < patternThreshold;
       const volumeScale = id === "drum_snare" ? 0.15 : 1;
       values[id] = {
         average: blockAverage.raw,
         normalizedAverage: blockAverage.normalized,
         quiet,
-        threshold,
+        threshold: patternThreshold,
         reverb: reverb * 0.5,
         volume: (0.05 + volume * 0.95) * (quiet ? 0.18 : 1) * volumeScale,
         delay: delay * 0.5,
@@ -412,12 +678,29 @@ function drawHeatmap() {
 
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
+      const cellLeft = left + x * cellSize;
+      const cellTop = top + (height - 1 - y) * cellSize;
       ctx.fillStyle = colorFor(sampleAt(frameIndex, y, x));
-      ctx.fillRect(left + x * cellSize, top + (height - 1 - y) * cellSize, cellSize, cellSize);
+      ctx.fillRect(cellLeft, cellTop, cellSize, cellSize);
     }
   }
 
   if (showPatternOverlay) drawPatternOverlay(ctx, left, top, cellSize);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (!enabledPixels[pixelIndex(x, y)]) continue;
+      const cellLeft = left + x * cellSize;
+      const cellTop = top + (height - 1 - y) * cellSize;
+      ctx.strokeStyle = "#5eead4";
+      ctx.lineWidth = Math.max(1.2, cellSize * 0.075);
+      ctx.strokeRect(
+        cellLeft + ctx.lineWidth / 2,
+        cellTop + ctx.lineWidth / 2,
+        cellSize - ctx.lineWidth,
+        cellSize - ctx.lineWidth,
+      );
+    }
+  }
 
   ctx.save();
   ctx.strokeStyle = "rgba(255, 255, 255, 0.26)";
@@ -447,6 +730,18 @@ function drawHeatmap() {
     ctx.moveTo(left, y);
     ctx.lineTo(left + plotSize, y);
     ctx.stroke();
+  }
+  const highlightedPixel = hoveredPixel ?? (keyboardFocused ? selectedPixel : undefined);
+  if (highlightedPixel) {
+    const cellTop = top + (height - 1 - highlightedPixel.y) * cellSize;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = Math.max(1.5, cellSize * 0.1);
+    ctx.strokeRect(
+      left + highlightedPixel.x * cellSize + ctx.lineWidth / 2,
+      cellTop + ctx.lineWidth / 2,
+      cellSize - ctx.lineWidth,
+      cellSize - ctx.lineWidth,
+    );
   }
   ctx.restore();
 }
@@ -496,24 +791,32 @@ function render() {
   elements.frameLabel.textContent = `Frame ${frameIndex + 1} / ${frameCount.toLocaleString()}`;
   elements.status.textContent = `${frameCount.toLocaleString()} frames · ${width} × ${height}`;
   drawHeatmap();
+  if (hoveredPixel) updatePixelPanel(hoveredPixel);
 }
 
 function setFrame(frame) {
   if (!Number.isFinite(frame)) return;
   frameIndex = Math.max(0, Math.min(frameCount - 1, Math.trunc(frame)));
+  updatePixelThresholds(frameIndex, false);
   render();
 }
 
 function advanceFrame() {
   frameIndex = (frameIndex + 1) % frameCount;
+  updatePixelThresholds(frameIndex, true);
   render();
 }
 
 function schedulePlayback() {
-  playbackTimer = window.setInterval(advanceFrame, frameIntervalMs);
+  if (playbackTimer !== undefined) window.clearInterval(playbackTimer);
+  playbackTimer = window.setInterval(
+    advanceFrame,
+    baseFrameIntervalMs / Number(elements.playbackSpeed.value),
+  );
 }
 
 function detectorCellFromEvent(event) {
+  if (!samples || !width || !height) return undefined;
   const bounds = elements.detector.getBoundingClientRect();
   const cellSize = Math.min(bounds.width / width, bounds.height / height);
   const left = (bounds.width - cellSize * width) / 2;
@@ -522,33 +825,33 @@ function detectorCellFromEvent(event) {
   const displayY = Math.floor((event.clientY - bounds.top - top) / cellSize);
   const y = height - 1 - displayY;
   if (x < 0 || x >= width || y < 0 || y >= height) return undefined;
-  return { x, y, cellSize, left, top };
+  return { x, y };
 }
 
-function showDetectorTooltip(event) {
+function togglePixel(x, y) {
+  const index = pixelIndex(x, y);
+  enabledPixels[index] = enabledPixels[index] ? 0 : 1;
+  const intensity = normalizedLight(frameIndex, y, x);
+  pixelAboveThreshold[index] = 0;
+  if (enabledPixels[index] && playbackTimer !== undefined && intensity >= patternThreshold) {
+    pixelAboveThreshold[index] = 1;
+    playPixelNote(x, y, intensity);
+  }
+  updatePixelReadout();
+  drawHeatmap();
+  updatePixelPanel({ x, y });
+}
+
+function showPixelLightcurve(event) {
   const cell = detectorCellFromEvent(event);
   if (!cell) {
-    elements.detectorTooltip.hidden = true;
+    hoveredPixel = undefined;
     return;
   }
-  const blockRow = Math.floor((height - 1 - cell.y) / 4);
-  const blockColumn = Math.floor(cell.x / 4);
-  const instrument = instrumentRows.find((row) => row.blockRow === blockRow);
-  if (!instrument) {
-    elements.detectorTooltip.textContent = `Pixel x=${cell.x}, y=${cell.y} · no instrument assigned`;
-  } else {
-    const [trackId, trackLabel] = instrument.tracks[blockColumn];
-    const controls = patternControlValues(frameIndex)[trackId];
-    elements.detectorTooltip.textContent =
-      `${instrument.label} · ${trackLabel} · block mean ${controls.average.toPrecision(5)} photons · ${controls.quiet ? "quiet" : "full"} pattern · threshold ${Math.round(controls.threshold * 100)}%`;
-  }
-  const wrapperBounds = elements.detectorTooltip.parentElement.getBoundingClientRect();
-  const cellCenterX = cell.left + (blockColumn * 4 + 2) * cell.cellSize;
-  const cellCenterY = cell.top + (blockRow * 4 + 2) * cell.cellSize;
-  elements.detectorTooltip.style.left =
-    `${Math.max(4, Math.min(wrapperBounds.width - 260, cellCenterX))}px`;
-  elements.detectorTooltip.style.top = `${Math.max(4, cellCenterY)}px`;
-  elements.detectorTooltip.hidden = false;
+  if (hoveredPixel?.x === cell.x && hoveredPixel?.y === cell.y) return;
+  hoveredPixel = cell;
+  updatePixelPanel(cell);
+  drawHeatmap();
 }
 
 function stopPlayback() {
@@ -559,16 +862,28 @@ function stopPlayback() {
   elements.play.disabled = !samples;
   elements.stop.disabled = true;
   stopStrudel();
+  stopPixelAudio();
 }
 
-function startPlayback() {
+async function startPlayback() {
   if (!samples || playbackTimer !== undefined) return;
-  if (frameIndex >= frameCount - 1) frameIndex = 0;
-  render();
-  schedulePlayback();
   elements.play.disabled = true;
-  elements.stop.disabled = false;
-  startStrudel();
+  try {
+    initializePixelAudio();
+    await audioContext.resume();
+    resumePixelEffects();
+    if (frameIndex >= frameCount - 1) frameIndex = 0;
+    updatePixelThresholds(frameIndex, true);
+    render();
+    schedulePlayback();
+    elements.stop.disabled = false;
+    startStrudel();
+  } catch (error) {
+    showError(error instanceof Error ? error.message : String(error));
+    stopPlayback();
+  } finally {
+    elements.play.disabled = false;
+  }
 }
 
 function loadSamples(buffer, metadata) {
@@ -610,10 +925,17 @@ async function loadDataset(metadata) {
   samples = nextSamples;
   [frameCount, height, width] = metadata.shape;
   frameIndex = 0;
+  enabledPixels = new Uint8Array(width * height);
+  pixelAboveThreshold = new Uint8Array(width * height);
+  hoveredPixel = undefined;
   elements.frameSlider.max = String(frameCount - 1);
+  elements.lightcurveEnd.textContent = `Frame ${frameCount.toLocaleString()}`;
+  elements.pixelThreshold.textContent = `${Math.round(patternThreshold * 100)}%`;
   for (const control of interactiveControls) control.disabled = false;
   elements.stop.disabled = true;
-  elements.audioStatus.textContent = "Audio ready · press Play to begin.";
+  updatePixelThresholds(frameIndex, false);
+  updatePixelReadout();
+  elements.audioStatus.textContent = "Audio ready · activate pixels to add soft electric-piano notes.";
   render();
   sizeDetector();
 }
@@ -630,6 +952,24 @@ function configureEvents() {
   });
   elements.play.addEventListener("click", startPlayback);
   elements.stop.addEventListener("click", stopPlayback);
+  elements.playbackSpeed.addEventListener("input", () => {
+    const speed = Number(elements.playbackSpeed.value);
+    elements.speedValue.value = `${speed.toFixed(2)}×`;
+    if (playbackTimer !== undefined) schedulePlayback();
+  });
+  elements.patternThreshold.addEventListener("input", () => {
+    patternThreshold = Number(elements.patternThreshold.value) / 100;
+    const label = `${Math.round(patternThreshold * 100)}%`;
+    elements.thresholdValue.value = label;
+    elements.pixelThreshold.textContent = label;
+    updatePixelThresholds(frameIndex, false);
+    render();
+    if (strudelActive) {
+      applyStrudelCode().catch((error) => {
+        showError(error instanceof Error ? error.message : String(error));
+      });
+    }
+  });
   elements.frameSlider.addEventListener("input", () => {
     setFrame(Number(elements.frameSlider.value));
     if (strudelActive) {
@@ -644,14 +984,48 @@ function configureEvents() {
     elements.patternOverlay.textContent = showPatternOverlay ? "Hide pattern controls" : "Show pattern controls";
     drawHeatmap();
   });
-  elements.detector.addEventListener("pointermove", showDetectorTooltip);
-  elements.detector.addEventListener("mouseleave", () => {
-    elements.detectorTooltip.hidden = true;
+  elements.detector.addEventListener("pointermove", showPixelLightcurve);
+  elements.detector.addEventListener("pointerleave", () => {
+    hoveredPixel = undefined;
+    drawHeatmap();
+  });
+  elements.detector.addEventListener("click", (event) => {
+    const cell = detectorCellFromEvent(event);
+    if (!cell) return;
+    selectedPixel = cell;
+    hoveredPixel = cell;
+    togglePixel(cell.x, cell.y);
+  });
+  elements.detector.addEventListener("focus", () => {
+    keyboardFocused = true;
+    drawHeatmap();
+  });
+  elements.detector.addEventListener("blur", () => {
+    keyboardFocused = false;
+    drawHeatmap();
+  });
+  elements.detector.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") selectedPixel.x = Math.max(0, selectedPixel.x - 1);
+    else if (event.key === "ArrowRight") selectedPixel.x = Math.min(width - 1, selectedPixel.x + 1);
+    else if (event.key === "ArrowUp") selectedPixel.y = Math.min(height - 1, selectedPixel.y + 1);
+    else if (event.key === "ArrowDown") selectedPixel.y = Math.max(0, selectedPixel.y - 1);
+    else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      togglePixel(selectedPixel.x, selectedPixel.y);
+      return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    hoveredPixel = undefined;
+    updatePixelPanel(selectedPixel);
+    drawHeatmap();
   });
   window.addEventListener("resize", () => {
     sizeDetector();
     render();
   });
+  window.addEventListener("pagehide", stopPlayback);
 }
 
 async function initialize() {
