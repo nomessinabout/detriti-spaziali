@@ -14,28 +14,61 @@
         <h1>Detector sonification</h1>
       </header>
       <section class="sonification" aria-label="10-minute detector sonification">
+        <div class="transport" aria-label="Audio playback">
+          <button id="play" type="button" disabled>Play</button>
+          <button id="stop" type="button" disabled>Stop</button>
+        </div>
+        <div class="speed-control">
+          <label for="speed">Animation speed</label>
+          <input id="speed" type="range" min="0.25" max="3" step="0.05" value="0.8">
+          <output id="speed-value" for="speed">0.80×</output>
+        </div>
+        <fieldset class="waveforms">
+          <legend>Sound by quadrant</legend>
+          <p>Pressed selects sine; not pressed selects sawtooth.</p>
+          <div class="voice-controls">
+            <div class="voice-control">
+              <h3>Bottom left</h3>
+              <button class="waveform-toggle" data-voice="0" type="button" aria-label="Bottom left quadrant waveform" aria-pressed="true">A2 · Sine</button>
+              <div class="pitch-controls">
+                <label>Note<select class="note-select" data-voice="0" aria-label="Bottom left note"><option>C</option><option>C#</option><option>D</option><option>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option selected>A</option><option>A#</option><option>B</option></select></label>
+                <label>Octave<select class="octave-select" data-voice="0" aria-label="Bottom left octave"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+              </div>
+            </div>
+            <div class="voice-control">
+              <h3>Bottom right</h3>
+              <button class="waveform-toggle" data-voice="1" type="button" aria-label="Bottom right quadrant waveform" aria-pressed="true">D#3 · Sine</button>
+              <div class="pitch-controls">
+                <label>Note<select class="note-select" data-voice="1" aria-label="Bottom right note"><option>C</option><option>C#</option><option>D</option><option selected>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option>A</option><option>A#</option><option>B</option></select></label>
+                <label>Octave<select class="octave-select" data-voice="1" aria-label="Bottom right octave"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+              </div>
+            </div>
+            <div class="voice-control">
+              <h3>Top left</h3>
+              <button class="waveform-toggle" data-voice="2" type="button" aria-label="Top left quadrant waveform" aria-pressed="true">A3 · Sine</button>
+              <div class="pitch-controls">
+                <label>Note<select class="note-select" data-voice="2" aria-label="Top left note"><option>C</option><option>C#</option><option>D</option><option>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option selected>A</option><option>A#</option><option>B</option></select></label>
+                <label>Octave<select class="octave-select" data-voice="2" aria-label="Top left octave"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+              </div>
+            </div>
+            <div class="voice-control">
+              <h3>Top right</h3>
+              <button class="waveform-toggle" data-voice="3" type="button" aria-label="Top right quadrant waveform" aria-pressed="true">D#4 · Sine</button>
+              <div class="pitch-controls">
+                <label>Note<select class="note-select" data-voice="3" aria-label="Top right note"><option>C</option><option>C#</option><option>D</option><option selected>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option>A</option><option>A#</option><option>B</option></select></label>
+                <label>Octave<select class="octave-select" data-voice="3" aria-label="Top right octave"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select></label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+        <p id="status" role="status" aria-live="polite">Loading 10-minute dataset…</p>
+        <p id="error" role="alert" hidden></p>
         <canvas
           id="detector"
           role="group"
           tabindex="0"
           aria-label="Interactive photon grid. Click a quadrant to toggle its tone. Use arrow keys to select a quadrant, then Enter or Space to toggle it."
         ></canvas>
-        <div class="transport" aria-label="Audio playback">
-          <button id="play" type="button" disabled>Play</button>
-          <button id="stop" type="button" disabled>Stop</button>
-        </div>
-        <fieldset class="waveforms">
-          <legend>Waveform by quadrant</legend>
-          <p>Pressed selects sine; not pressed selects sawtooth.</p>
-          <div class="waveform-buttons">
-            <button class="waveform-toggle" data-voice="0" type="button" aria-label="Bottom left quadrant waveform" aria-pressed="true">Bottom left · A2: Sine</button>
-            <button class="waveform-toggle" data-voice="1" type="button" aria-label="Bottom right quadrant waveform" aria-pressed="true">Bottom right · Eb3: Sine</button>
-            <button class="waveform-toggle" data-voice="2" type="button" aria-label="Top left quadrant waveform" aria-pressed="true">Top left · A3: Sine</button>
-            <button class="waveform-toggle" data-voice="3" type="button" aria-label="Top right quadrant waveform" aria-pressed="true">Top right · Eb4: Sine</button>
-          </div>
-        </fieldset>
-        <p id="status" role="status" aria-live="polite">Loading 10-minute dataset…</p>
-        <p id="error" role="alert" hidden></p>
       </section>
     </main>
   </body>

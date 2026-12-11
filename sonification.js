@@ -1,9 +1,9 @@
 const datasetId = "L1__2026_07_06__13_42_41__LED155V_lensreduction_rotation_10min_WORKING_mediana.npy";
 const gridSize = 16;
 const datasetDurationMs = 10 * 60 * 1000;
-const playbackRate = 0.8;
-const threshold = 0.3;
-const maxPitchShiftCents = 90;
+const defaultPlaybackRate = 0.8;
+const threshold = 0.15;
+const maxPitchShiftCents = 240;
 const maxBeatFrequency = 12;
 const attackTime = 0.035;
 const releaseTime = 0.9;
@@ -19,22 +19,27 @@ const colorStops = [
   [253, 231, 37],
 ];
 const voices = [
-  { name: "A2", frequency: 110, quadrant: "Bottom left", left: 0, bottom: 8, x: -1.2, z: -1 },
-  { name: "Eb3", frequency: 155.5635, quadrant: "Bottom right", left: 8, bottom: 8, x: 1.2, z: -1 },
-  { name: "A3", frequency: 220, quadrant: "Top left", left: 0, bottom: 0, x: -1.2, z: 1 },
-  { name: "Eb4", frequency: 311.127, quadrant: "Top right", left: 8, bottom: 0, x: 1.2, z: 1 },
+  { note: "A", octave: 2, quadrant: "Bottom left", left: 0, bottom: 8, x: -1.2, z: -1 },
+  { note: "D#", octave: 3, quadrant: "Bottom right", left: 8, bottom: 8, x: 1.2, z: -1 },
+  { note: "A", octave: 3, quadrant: "Top left", left: 0, bottom: 0, x: -1.2, z: 1 },
+  { note: "D#", octave: 4, quadrant: "Top right", left: 8, bottom: 0, x: 1.2, z: 1 },
 ];
 const screenQuadrants = [2, 3, 0, 1];
 const canvas = document.querySelector("#detector");
 const playButton = document.querySelector("#play");
 const stopButton = document.querySelector("#stop");
 const waveformButtons = document.querySelectorAll(".waveform-toggle");
+const noteSelects = document.querySelectorAll(".note-select");
+const octaveSelects = document.querySelectorAll(".octave-select");
+const speedSlider = document.querySelector("#speed");
+const speedValue = document.querySelector("#speed-value");
 const status = document.querySelector("#status");
 const errorMessage = document.querySelector("#error");
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 let samples;
 let frameCount = 0;
+let playbackRate = defaultPlaybackRate;
 let frameDurationSeconds = datasetDurationMs / 1000 / 11400 / playbackRate;
 let frameIndex = 0;
 let percentile1 = 0;
@@ -48,6 +53,33 @@ let waveforms = voices.map(() => "sine");
 let hoveredQuadrant = -1;
 let focusedQuadrant = 0;
 let keyboardFocused = false;
+
+function noteFrequency(note, octave) {
+  const semitones = {
+    C: 0,
+    "C#": 1,
+    D: 2,
+    "D#": 3,
+    E: 4,
+    F: 5,
+    "F#": 6,
+    G: 7,
+    "G#": 8,
+    A: 9,
+    "A#": 10,
+    B: 11,
+  };
+  const midi = (octave + 1) * 12 + semitones[note];
+  return 440 * 2 ** ((midi - 69) / 12);
+}
+
+function voiceName(voice) {
+  return `${voice.note}${voice.octave}`;
+}
+
+voices.forEach((voice) => {
+  voice.frequency = noteFrequency(voice.note, voice.octave);
+});
 
 function showError(message) {
   errorMessage.textContent = message;
@@ -213,7 +245,7 @@ function updateAudio(frame) {
 
 function updateGridLabel() {
   const states = voices.map((voice, index) =>
-    `${voice.name} ${enabledVoices[index] ? "on" : "off"}`);
+    `${voiceName(voice)} ${enabledVoices[index] ? "on" : "off"}`);
   canvas.setAttribute(
     "aria-label",
     `Interactive photon grid. Click a quadrant to toggle its tone. Use arrow keys to select a quadrant, then Enter or Space to toggle it. ${states.join(", ")}.`,
@@ -225,13 +257,13 @@ function toggleQuadrant(index) {
   drawFrame();
   updateAudio(frameIndex);
   updateGridLabel();
-  status.textContent = `${voices[index].name} ${enabledVoices[index] ? "on" : "off"}`;
+  status.textContent = `${voiceName(voices[index])} ${enabledVoices[index] ? "on" : "off"}`;
 }
 
 function updateWaveformButton(index) {
   const button = waveformButtons[index];
   const waveform = waveforms[index];
-  button.textContent = `${voices[index].quadrant} · ${voices[index].name}: ${
+  button.textContent = `${voiceName(voices[index])} · ${
     waveform === "sine" ? "Sine" : "Sawtooth"
   }`;
   button.setAttribute("aria-pressed", String(waveform === "sine"));
@@ -245,7 +277,31 @@ function toggleWaveform(index) {
     audioVoice.companion.type = waveforms[index];
   }
   updateWaveformButton(index);
-  status.textContent = `${voices[index].quadrant} · ${voices[index].name}: ${waveforms[index]}`;
+  status.textContent = `${voices[index].quadrant} · ${voiceName(voices[index])}: ${waveforms[index]}`;
+}
+
+function updatePitch(index) {
+  const voice = voices[index];
+  voice.frequency = noteFrequency(voice.note, voice.octave);
+  updateWaveformButton(index);
+  updateGridLabel();
+  updateAudio(frameIndex);
+  status.textContent = `${voice.quadrant} · ${voiceName(voice)} selected`;
+}
+
+function updatePlaybackSpeed() {
+  playbackRate = Number(speedSlider.value);
+  frameDurationSeconds = frameCount
+    ? datasetDurationMs / 1000 / frameCount / playbackRate
+    : datasetDurationMs / 1000 / 11400 / playbackRate;
+  speedValue.value = `${playbackRate.toFixed(2)}×`;
+  if (playing) {
+    window.clearInterval(playbackTimer);
+    playbackTimer = window.setInterval(
+      advanceFrame,
+      datasetDurationMs / frameCount / playbackRate,
+    );
+  }
 }
 
 function quadrantAt(event) {
@@ -409,6 +465,21 @@ for (const button of waveformButtons) {
   const index = Number(button.dataset.voice);
   button.addEventListener("click", () => toggleWaveform(index));
 }
+for (const select of noteSelects) {
+  select.addEventListener("change", () => {
+    const index = Number(select.dataset.voice);
+    voices[index].note = select.value;
+    updatePitch(index);
+  });
+}
+for (const select of octaveSelects) {
+  select.addEventListener("change", () => {
+    const index = Number(select.dataset.voice);
+    voices[index].octave = Number(select.value);
+    updatePitch(index);
+  });
+}
+speedSlider.addEventListener("input", updatePlaybackSpeed);
 canvas.addEventListener("pointermove", (event) => {
   const quadrant = quadrantAt(event);
   if (hoveredQuadrant === quadrant) return;

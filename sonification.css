@@ -62,6 +62,29 @@ h1 {
   margin-top: 16px;
 }
 
+.speed-control {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) 54px;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.speed-control input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.speed-control output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .waveforms {
   margin: 18px 0 0;
   padding: 8px 12px 12px;
@@ -82,13 +105,28 @@ h1 {
   text-align: center;
 }
 
-.waveform-buttons {
+.voice-controls {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
+.voice-control {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  text-align: center;
+}
+
+.voice-control h3 {
+  margin: 0 0 8px;
+  font-size: 0.76rem;
+  font-weight: 550;
+}
+
 .waveform-toggle {
+  width: 100%;
   min-width: 0;
   padding: 8px;
   font-size: 0.8rem;
@@ -96,6 +134,31 @@ h1 {
 
 .waveform-toggle[aria-pressed="false"] {
   background: #10151d;
+}
+
+.pitch-controls {
+  display: grid;
+  grid-template-columns: 1fr 0.65fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pitch-controls label {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  text-align: left;
+}
+
+.pitch-controls select {
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #10151d;
+  color: inherit;
+  font: inherit;
 }
 
 button {
@@ -146,7 +209,7 @@ button:disabled {
     padding: 16px;
   }
 
-  .waveform-buttons {
+  .voice-controls {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
