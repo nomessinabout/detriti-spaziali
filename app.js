@@ -24,6 +24,7 @@ const elements = {
   lightcurveEnd: document.querySelector("#lightcurve-end"),
   pixelThreshold: document.querySelector("#pixel-threshold"),
   pixelState: document.querySelector("#pixel-state"),
+  clearArmed: document.querySelector("#clear-armed"),
 };
 
 const colorStops = [
@@ -182,6 +183,7 @@ const interactiveControls = [
   elements.patternThreshold,
   elements.frameSlider,
   elements.patternOverlay,
+  elements.clearArmed,
 ];
 for (const control of interactiveControls) control.disabled = true;
 
@@ -293,11 +295,12 @@ function pixelIndex(x, y) {
 }
 
 function armedPixelCount() {
-  return enabledPixels.reduce((count, enabled) => count + enabled, 0);
+  return enabledPixels.reduce((count, remaining) => count + (remaining > 0 ? 1 : 0), 0);
 }
 
 function updatePixelReadout() {
   elements.pixelState.textContent = `${armedPixelCount()} pixels armed`;
+  elements.clearArmed.disabled = armedPixelCount() === 0;
   elements.detector.setAttribute(
     "aria-label",
     `16 by 16 detector. ${armedPixelCount()} pixels armed. Click pixels to arm or disarm their notes. Use arrow keys and Enter or Space to toggle a pixel.`,
@@ -312,7 +315,10 @@ function updatePixelPanel(cell) {
   elements.pixelTitle.textContent = `Pixel x=${cell.x}, y=${cell.y}`;
   elements.pixelValue.textContent =
     `Frame ${frameIndex + 1} · ${value.toPrecision(5)} photons · ${Math.round(normalized * 100)}% of display range`;
-  elements.pixelState.textContent = `${armedPixelCount()} pixels armed · this pixel ${enabledPixels[index] ? "active" : "inactive"}`;
+  const remaining = enabledPixels[index];
+  elements.pixelState.textContent = `${armedPixelCount()} pixels armed · this pixel ${
+    remaining ? `active (${remaining} trigger${remaining === 1 ? "" : "s"} remaining)` : "inactive"
+  }`;
   elements.lightcurveEnd.textContent = `Frame ${frameCount.toLocaleString()}`;
   drawLightcurve(cell);
 }
@@ -425,7 +431,7 @@ function initializePixelAudio() {
   pixelReverb.connect(pixelReverbWet).connect(pixelAudioOutput);
 }
 
-function playPixelNote(x, y, intensity) {
+function playPixelNote(x, y, intensity, volumeScale = 1) {
   if (!audioContext || audioContext.state !== "running") return;
   const pitch = pixelScaleMidi[Math.max(0, Math.min(pixelScaleMidi.length - 1, y))];
   const frequency = 440 * 2 ** ((pitch - 69) / 12);
@@ -440,7 +446,7 @@ function playPixelNote(x, y, intensity) {
   const envelope = audioContext.createGain();
   const filter = audioContext.createBiquadFilter();
   const panner = audioContext.createStereoPanner();
-  const level = 0.025 + intensity * 0.02;
+  const level = (0.025 + intensity * 0.02) * volumeScale;
   fundamental.type = "sine";
   fundamental.frequency.value = frequency;
   tine.type = "sine";
@@ -516,7 +522,11 @@ function updatePixelThresholds(frame, trigger) {
         pixelAboveThreshold[index] = 0;
       } else if (intensity >= patternThreshold && !pixelAboveThreshold[index]) {
         pixelAboveThreshold[index] = 1;
-        if (trigger && enabledPixels[index]) playPixelNote(x, y, intensity);
+        if (trigger && enabledPixels[index]) {
+          playPixelNote(x, y, intensity, enabledPixels[index] / 5);
+          enabledPixels[index] -= 1;
+          updatePixelReadout();
+        }
       }
     }
   }
@@ -691,14 +701,9 @@ function drawHeatmap() {
       if (!enabledPixels[pixelIndex(x, y)]) continue;
       const cellLeft = left + x * cellSize;
       const cellTop = top + (height - 1 - y) * cellSize;
-      ctx.strokeStyle = "#5eead4";
-      ctx.lineWidth = Math.max(1.2, cellSize * 0.075);
-      ctx.strokeRect(
-        cellLeft + ctx.lineWidth / 2,
-        cellTop + ctx.lineWidth / 2,
-        cellSize - ctx.lineWidth,
-        cellSize - ctx.lineWidth,
-      );
+      const remaining = enabledPixels[pixelIndex(x, y)];
+      ctx.fillStyle = `rgba(255, 48, 48, ${remaining * 0.11})`;
+      ctx.fillRect(cellLeft, cellTop, cellSize, cellSize);
     }
   }
 
@@ -830,16 +835,26 @@ function detectorCellFromEvent(event) {
 
 function togglePixel(x, y) {
   const index = pixelIndex(x, y);
-  enabledPixels[index] = enabledPixels[index] ? 0 : 1;
+  enabledPixels[index] = enabledPixels[index] ? 0 : 5;
   const intensity = normalizedLight(frameIndex, y, x);
   pixelAboveThreshold[index] = 0;
   if (enabledPixels[index] && playbackTimer !== undefined && intensity >= patternThreshold) {
     pixelAboveThreshold[index] = 1;
-    playPixelNote(x, y, intensity);
+    playPixelNote(x, y, intensity, enabledPixels[index] / 5);
+    enabledPixels[index] -= 1;
   }
   updatePixelReadout();
   drawHeatmap();
   updatePixelPanel({ x, y });
+}
+
+function clearArmedPixels() {
+  enabledPixels.fill(0);
+  pixelAboveThreshold.fill(0);
+  updatePixelReadout();
+  drawHeatmap();
+  if (hoveredPixel) updatePixelPanel(hoveredPixel);
+  elements.status.textContent = "All armed pixels cleared.";
 }
 
 function showPixelLightcurve(event) {
@@ -984,6 +999,7 @@ function configureEvents() {
     elements.patternOverlay.textContent = showPatternOverlay ? "Hide pattern controls" : "Show pattern controls";
     drawHeatmap();
   });
+  elements.clearArmed.addEventListener("click", clearArmedPixels);
   elements.detector.addEventListener("pointermove", showPixelLightcurve);
   elements.detector.addEventListener("pointerleave", () => {
     hoveredPixel = undefined;
