@@ -162,6 +162,38 @@ select:disabled {
   color: var(--accent);
 }
 
+.pattern-mix {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  pointer-events: none;
+}
+
+.pattern-sector {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 4px;
+  pointer-events: none;
+}
+
+.pattern-sector button {
+  min-width: 27px;
+  min-height: 27px;
+  padding: 3px;
+  pointer-events: auto;
+  font-size: 0.68rem;
+}
+
+.pattern-sector button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .detector-wrap {
   position: relative;
   width: min(100%, 72vh, 700px);

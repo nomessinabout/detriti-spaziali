@@ -9,6 +9,7 @@ const elements = {
   frameSlider: document.querySelector("#frame-slider"),
   frameLabel: document.querySelector("#frame-label"),
   patternOverlay: document.querySelector("#pattern-overlay"),
+  patternMix: document.querySelector("#pattern-mix"),
   visualizer: document.querySelector(".visualizer"),
   controls: document.querySelector(".controls"),
   detectorLayout: document.querySelector(".detector-layout"),
@@ -175,6 +176,33 @@ const patternModes = {
   },
 };
 const baseFrameIntervalMs = 100;
+const patternMixButtons = [];
+function createPatternMixControls() {
+  instrumentRows.forEach((row) => {
+    row.tracks.forEach(([, label], column) => {
+      const sector = row.blockRow * 4 + column;
+      const container = document.createElement("div");
+      container.className = "pattern-sector";
+      container.dataset.sector = String(sector);
+      for (const mode of ["mute", "solo"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `pattern-${mode}`;
+        button.dataset.sector = String(sector);
+        button.dataset.mode = mode;
+        button.disabled = true;
+        button.setAttribute("aria-label", `${mode === "mute" ? "Mute" : "Solo"} ${label}`);
+        button.setAttribute("aria-pressed", "false");
+        button.textContent = mode === "mute" ? "M" : "S";
+        container.append(button);
+        patternMixButtons.push(button);
+      }
+      elements.patternMix.append(container);
+    });
+  });
+}
+createPatternMixControls();
+
 const interactiveControls = [
   elements.dataset,
   elements.play,
@@ -183,6 +211,7 @@ const interactiveControls = [
   elements.patternThreshold,
   elements.frameSlider,
   elements.patternOverlay,
+  ...patternMixButtons,
   elements.clearArmed,
 ];
 for (const control of interactiveControls) control.disabled = true;
@@ -208,6 +237,8 @@ let hoveredPixel;
 let selectedPixel = { x: 0, y: 0 };
 let keyboardFocused = false;
 let showPatternOverlay = false;
+const mutedSectors = new Set();
+const soloSectors = new Set();
 let strudel;
 let strudelLoadPromise;
 let strudelActive = false;
@@ -549,6 +580,41 @@ function averageArea(frame, left, bottom, size) {
   };
 }
 
+function sectorForTrack(blockRow, column) {
+  return blockRow * 4 + column;
+}
+
+function isSectorMuted(sector) {
+  return mutedSectors.has(sector) || (soloSectors.size > 0 && !soloSectors.has(sector));
+}
+
+function updatePatternMixButtons() {
+  for (const button of patternMixButtons) {
+    const sector = Number(button.dataset.sector);
+    const active = button.dataset.mode === "mute"
+      ? mutedSectors.has(sector)
+      : soloSectors.has(sector);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function applyPatternMix() {
+  updatePatternMixButtons();
+  drawHeatmap();
+  if (strudelActive) {
+    applyStrudelCode().catch((error) => {
+      showError(error instanceof Error ? error.message : String(error));
+    });
+  }
+}
+
+function togglePatternSector(sector, mode) {
+  const sectors = mode === "mute" ? mutedSectors : soloSectors;
+  if (sectors.has(sector)) sectors.delete(sector);
+  else sectors.add(sector);
+  applyPatternMix();
+}
+
 function patternControlValues(frame) {
   const values = {};
   instrumentRows.forEach((row) => {
@@ -561,13 +627,15 @@ function patternControlValues(frame) {
       const delay = averageArea(frame, blockLeft, blockBottom, 2).normalized;
       const quiet = blockAverage.normalized < patternThreshold;
       const volumeScale = id === "drum_snare" ? 0.15 : 1;
+      const muted = isSectorMuted(sectorForTrack(row.blockRow, columnIndex));
       values[id] = {
         average: blockAverage.raw,
         normalizedAverage: blockAverage.normalized,
         quiet,
+        muted,
         threshold: patternThreshold,
         reverb: reverb * 0.5,
-        volume: (0.05 + volume * 0.95) * (quiet ? 0.18 : 1) * volumeScale,
+        volume: muted ? 0 : (0.05 + volume * 0.95) * (quiet ? 0.18 : 1) * volumeScale,
         delay: delay * 0.5,
         pan: [0.05, 0.35, 0.65, 0.95][columnIndex],
         pattern: patternModes[id][quiet ? "quiet" : "full"],
@@ -765,15 +833,19 @@ function drawPatternOverlay(ctx, left, top, cellSize) {
       const y = top + row.blockRow * blockSize;
       const padding = Math.max(3, blockSize * 0.06);
       ctx.fillStyle = controls.quiet ? "rgba(112, 67, 31, 0.66)" : "rgba(12, 88, 78, 0.54)";
+      if (controls.muted) ctx.fillStyle = "rgba(75, 75, 75, 0.72)";
       ctx.fillRect(x, y, blockSize, blockSize);
       ctx.strokeStyle = controls.quiet ? "#f2bd6b" : "#5eead4";
+      if (controls.muted) ctx.strokeStyle = "#a8a8a8";
       ctx.lineWidth = Math.max(1, blockSize * 0.012);
       ctx.strokeRect(x + 1, y + 1, blockSize - 2, blockSize - 2);
 
       ctx.fillStyle = "#ffffff";
+      if (controls.muted) ctx.fillStyle = "#d0d0d0";
       ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
       ctx.fillText(label, x + padding, y + padding, blockSize - padding * 2);
       ctx.fillStyle = controls.quiet ? "#ffe0ad" : "#c8fff4";
+      if (controls.muted) ctx.fillStyle = "#b5b5b5";
       ctx.font = `${fontSize * 0.88}px system-ui, sans-serif`;
       const lineHeight = fontSize * 1.2;
       const lines = [
@@ -942,6 +1014,9 @@ async function loadDataset(metadata) {
   frameIndex = 0;
   enabledPixels = new Uint8Array(width * height);
   pixelAboveThreshold = new Uint8Array(width * height);
+  mutedSectors.clear();
+  soloSectors.clear();
+  updatePatternMixButtons();
   hoveredPixel = undefined;
   elements.frameSlider.max = String(frameCount - 1);
   elements.lightcurveEnd.textContent = `Frame ${frameCount.toLocaleString()}`;
@@ -997,8 +1072,14 @@ function configureEvents() {
     showPatternOverlay = !showPatternOverlay;
     elements.patternOverlay.setAttribute("aria-pressed", String(showPatternOverlay));
     elements.patternOverlay.textContent = showPatternOverlay ? "Hide pattern controls" : "Show pattern controls";
+    elements.patternMix.hidden = !showPatternOverlay;
     drawHeatmap();
   });
+  for (const button of patternMixButtons) {
+    button.addEventListener("click", () => {
+      togglePatternSector(Number(button.dataset.sector), button.dataset.mode);
+    });
+  }
   elements.clearArmed.addEventListener("click", clearArmedPixels);
   elements.detector.addEventListener("pointermove", showPixelLightcurve);
   elements.detector.addEventListener("pointerleave", () => {
